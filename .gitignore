@@ -1,0 +1,13 @@
+Ministral-3b-instruct/
+.venv/
+__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+invalid_ideas/
+tests/
+trained_models/
+check_dicts/
+*.bak
+orchestrator_main.py.bak

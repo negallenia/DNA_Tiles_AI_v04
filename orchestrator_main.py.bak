@@ -1,0 +1,606 @@
+"""
+
+Accept a task (for now only "sorting").
+Accept input bits.
+Ask for EA generations.
+Ask whether to train RL or only evaluate.
+Call your run_until_complete().
+Keep evolving until a valid dictionary is produced.
+Save the dictionary.
+Automatically import the generated dictionary.
+Launch the Mesa visualization using your CanvasGrid.
+Wait until the visualization is closed.
+Run RL using the generated dictionary.
+Display training/evaluation plots.
+Print a final report.
+
+
+User
+ │
+ ▼
+CLI
+ │
+ ▼
+Choose task (sorting)
+ │
+ ▼
+EA
+ │
+ ├── evolve
+ ├── run deterministic simulation
+ ├── if grid incomplete → evolve again
+ └── save dictionary
+ │
+ ▼
+Open Mesa visualization
+(show deterministic assembly)
+ │
+ ▼
+RL
+ │
+ ├── load saved dictionary
+ ├── train or load model
+ ├── evaluate
+ ├── plots
+ └── statistics
+ │
+ ▼
+Terminal report
+
+
+=========================================================
+DNA Tiles Orchestrator
+Part 1
+---------------------------------------------------------
+
+Responsibilities
+
+1. Ask user for task
+2. Ask for input bits
+3. Run the ORIGINAL EA
+4. Keep running until EA produces a valid dictionary
+5. Save dictionary
+6. Return dictionary information
+
+=========================================================
+"""
+
+import os
+import sys
+import random
+import importlib.util
+
+# ---------------------------------------------------------
+# ORIGINAL EA
+# ---------------------------------------------------------
+
+from evolutionary_agent_env_v3 import (
+    run_until_complete,
+)
+
+# ---------------------------------------------------------
+# Utility
+# ---------------------------------------------------------
+
+OUTPUT_DIR = "generated_dicts"
+
+os.makedirs(OUTPUT_DIR, exist_ok=True)
+
+
+# ---------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------
+
+def ask_bits():
+
+    while True:
+
+        txt = input("Input bits (example 0110): ").strip()
+
+        if len(txt) == 0:
+            continue
+
+        if any(c not in "01" for c in txt):
+            print("Only 0 and 1 allowed.")
+            continue
+
+        return [int(c) for c in txt]
+
+
+def load_dictionary(path):
+    """
+    Load generated python dictionary file.
+
+    Returns
+
+    input_bits
+    tile_set
+    target_grid
+    """
+
+    spec = importlib.util.spec_from_file_location(
+        "generated_dictionary",
+        path
+    )
+
+    module = importlib.util.module_from_spec(spec)
+
+    spec.loader.exec_module(module)
+
+    return (
+        module.input_bits,
+        module.tile_set,
+        module.target_grid
+    )
+
+
+# ---------------------------------------------------------
+# Main
+# ---------------------------------------------------------
+
+def main():
+
+    print()
+    print("====================================")
+    print(" DNA Tiles Orchestrator")
+    print("====================================")
+    print()
+
+    task = input("Task (sorting): ").strip().lower()
+
+    if task != "sorting":
+        print("Only sorting currently supported.")
+        return
+
+    bits = ask_bits()
+
+    generations = input("EA generations [20]: ").strip()
+
+    if generations == "":
+        generations = 20
+    else:
+        generations = int(generations)
+
+    filename = os.path.join(
+        OUTPUT_DIR,
+        f"tiles_dict_{''.join(map(str,bits))}.py"
+    )
+
+    print()
+    print("====================================")
+    print("Running Evolutionary Agent")
+    print("====================================")
+    print()
+
+    success = run_until_complete(
+        input_bits=bits,
+        generations=generations,
+        output_filename=filename
+    )
+
+    if not success:
+
+        print()
+
+        print("EA failed to produce valid dictionary.")
+
+        return
+
+    print()
+    print("Dictionary successfully created.")
+    print(filename)
+
+    input_bits, tile_set, target_grid = load_dictionary(filename)
+
+    print()
+    print("Summary")
+    print("-------------------------")
+    print("Bits:", input_bits)
+    print("Tiles:", len(tile_set))
+    print("Grid size:",
+          len(target_grid),
+          "x",
+          len(target_grid[0]))
+
+    print()
+
+    print("Target grid:")
+
+    for row in target_grid:
+        print(row)
+
+    print()
+
+    print("Part 1 finished successfully.")
+
+
+if __name__ == "__main__":
+    main()
+
+
+"""
+PART 2
+Execution layer
+
+Responsibilities
+----------------
+1. Run Evolutionary Agent until valid dictionary is produced
+2. Load produced dictionary
+3. Run deterministic simulator
+4. Display deterministic result
+5. Return dictionary for RL
+"""
+
+import os
+import sys
+import importlib.util
+import matplotlib.pyplot as plt
+
+# ------------------------------------------------------
+# evolutionary_agent_env_v2.py
+# ------------------------------------------------------
+
+from evolutionary_agent_env_v2 import (
+    run_until_complete,
+)
+
+# ------------------------------------------------------
+# SIMULATOR
+# ------------------------------------------------------
+
+from tile_assembly_ktam import TileAssemblyModel
+
+
+# ------------------------------------------------------
+# Utilities
+# ------------------------------------------------------
+
+def load_dictionary(filename):
+    """
+    Imports generated dictionary as python module.
+    """
+
+    spec = importlib.util.spec_from_file_location(
+        "generated_dictionary",
+        filename
+    )
+
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    return module
+
+
+# ------------------------------------------------------
+# Deterministic simulation
+# ------------------------------------------------------
+
+def deterministic_simulation(tile_set, input_bits):
+
+    model = TileAssemblyModel(
+        width=len(input_bits),
+        height=len(input_bits),
+        tile_set=tile_set,
+        input_bits=input_bits,
+        max_steps=5000
+    )
+
+    while model.running:
+        model.step()
+
+    return model
+
+
+# ------------------------------------------------------
+# Draw simulator grid
+# ------------------------------------------------------
+
+def show_grid(model):
+
+    width = model.grid.width
+    height = model.grid.height
+
+    image = []
+
+    for y in range(height):
+
+        row = []
+
+        for x in range(width):
+
+            cell = model.grid.get_cell_list_contents([(x, y)])
+
+            if not cell:
+                row.append(0)
+
+            else:
+
+                tile = cell[0].tile_type
+
+                if tile.startswith("Seed"):
+                    row.append(1)
+
+                elif "comparator" in tile.lower():
+                    row.append(2)
+
+                elif "output" in tile.lower():
+                    row.append(3)
+
+                else:
+                    row.append(4)
+
+        image.append(row)
+
+    plt.figure(figsize=(6,6))
+
+    plt.imshow(image)
+
+    plt.title("Deterministic kTAM result")
+
+    plt.xticks(range(width))
+    plt.yticks(range(height))
+
+    plt.show()
+
+
+# ------------------------------------------------------
+# Run EA until successful
+# ------------------------------------------------------
+
+def execute_evolution(input_bits,
+                      generations,
+                      output_dictionary):
+
+    print("\n==============================")
+    print("Running Evolutionary Agent")
+    print("==============================\n")
+
+    success = run_until_complete(
+        input_bits=input_bits,
+        generations=generations,
+        output_filename=output_dictionary
+    )
+
+    if not success:
+        raise RuntimeError(
+            "EA failed to generate complete dictionary."
+        )
+
+    print("\nDictionary created.")
+
+    dictionary = load_dictionary(output_dictionary)
+
+    return dictionary
+
+
+# ------------------------------------------------------
+# Execute deterministic simulator
+# ------------------------------------------------------
+
+def execute_simulation(dictionary):
+
+    print("\n==============================")
+    print("Running deterministic simulation")
+    print("==============================\n")
+
+    model = deterministic_simulation(
+        dictionary.tile_set,
+        dictionary.input_bits
+    )
+
+    show_grid(model)
+
+    return model
+
+
+# ------------------------------------------------------
+# Complete Part2 pipeline
+# ------------------------------------------------------
+
+def run_part2(
+    input_bits,
+    generations,
+    output_dictionary="generated_dictionary.py"
+):
+
+    dictionary = execute_evolution(
+        input_bits,
+        generations,
+        output_dictionary
+    )
+
+    simulation = execute_simulation(dictionary)
+
+    return {
+        "dictionary": dictionary,
+        "simulation": simulation
+    }
+
+
+# ============================================================
+# PART 3
+# RL Evaluation
+# ============================================================
+
+import os
+import importlib.util
+import matplotlib.pyplot as plt
+
+from DQN_agent_env_v2_1 import (
+    TileAssemblyEnv,
+    DQNAgent,
+    evaluate_agent,
+)
+
+MODEL_PATH = "trained_models/dqn_tile_assembly_model_v2.1_EA_05_10.pth"
+
+
+# ------------------------------------------------------------
+# Load generated dictionary
+# ------------------------------------------------------------
+
+def load_generated_dictionary(filename):
+
+    spec = importlib.util.spec_from_file_location(
+        "generated_dictionary",
+        filename
+    )
+
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    return module
+
+
+# ------------------------------------------------------------
+# Patch RL environment
+# ------------------------------------------------------------
+
+def build_environment(dictionary):
+
+    env = TileAssemblyEnv(
+        input_bits=dictionary.input_bits
+    )
+
+    # overwrite with EA result
+
+    env.tile_set = dictionary.tile_set
+
+    env.non_seed_tiles = [
+        t for t in dictionary.tile_set
+        if not t["name"].startswith("Seed")
+    ]
+
+    env.target_grid = dictionary.target_grid
+
+    env.n_place_actions = (
+        len(env.non_seed_tiles)
+        * env.width
+        * env.height
+    )
+
+    env.STOP_ACTION = env.n_place_actions
+
+    return env
+
+
+# ------------------------------------------------------------
+# Evaluate
+# ------------------------------------------------------------
+
+def run_rl_evaluation(
+        dictionary_file="generated_dictionary.py",
+        episodes=20):
+
+    print()
+    print("======================================")
+    print("Running RL evaluation")
+    print("======================================")
+    print()
+
+    dictionary = load_generated_dictionary(dictionary_file)
+
+    env = build_environment(dictionary)
+
+    agent = DQNAgent(env)
+
+    if not os.path.exists(MODEL_PATH):
+        print("No trained model found.")
+        return
+
+    agent.load(MODEL_PATH)
+
+    evaluate_agent(
+        env,
+        agent,
+        episodes=episodes
+    )
+
+    return env, agent
+
+
+# ------------------------------------------------------------
+# Reward evaluation
+# ------------------------------------------------------------
+
+def reward_statistics(env,
+                      agent,
+                      episodes=20):
+
+    rewards = []
+
+    for ep in range(episodes):
+
+        state, _ = env.reset()
+
+        done = False
+
+        total_reward = 0
+
+        while not done:
+
+            action = agent.act(state)
+
+            state, reward, terminated, truncated, _ = env.step(action)
+
+            total_reward += reward
+
+            done = terminated or truncated
+
+        rewards.append(total_reward)
+
+    print()
+
+    print("Reward statistics")
+
+    print("----------------------")
+
+    print("Episodes :", episodes)
+
+    print("Average  :", sum(rewards)/len(rewards))
+
+    print("Best     :", max(rewards))
+
+    print("Worst    :", min(rewards))
+
+    print()
+
+    plt.figure(figsize=(8,4))
+
+    plt.plot(rewards)
+
+    plt.xlabel("Episode")
+
+    plt.ylabel("Reward")
+
+    plt.title("RL Evaluation Rewards")
+
+    plt.grid(True)
+
+    plt.show()
+
+
+# ------------------------------------------------------------
+# Full Part3
+# ------------------------------------------------------------
+
+def run_part3(
+        dictionary_file="generated_dictionary.py",
+        episodes=20):
+
+    env, agent = run_rl_evaluation(
+        dictionary_file,
+        episodes
+    )
+
+    reward_statistics(
+        env,
+        agent,
+        episodes
+    )
+
+    print()
+
+    print("RL evaluation finished.")
+
+    print()
